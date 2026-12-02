@@ -1,0 +1,9 @@
+---
+- name: Configure app host (Docker + CloudWatch agent)
+  hosts: app_host
+  become: true
+  gather_facts: true
+
+  roles:
+    - docker
+    - cloudwatch_agent

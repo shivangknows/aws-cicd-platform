@@ -1,0 +1,28 @@
+---
+# EC2 only reports CPU/network/status by default — memory and disk need the
+# CloudWatch agent. The IAM instance profile (from the ec2 Terraform module)
+# already grants the permissions it needs to publish metrics; no access keys
+# required on the box.
+
+- name: Download CloudWatch agent RPM
+  get_url:
+    url: "https://s3.amazonaws.com/amazoncloudwatch-agent/amazon_linux/amd64/latest/amazon-cloudwatch-agent.rpm"
+    dest: /tmp/amazon-cloudwatch-agent.rpm
+
+- name: Install CloudWatch agent
+  dnf:
+    name: /tmp/amazon-cloudwatch-agent.rpm
+    state: present
+    disable_gpg_check: true
+
+- name: Push CloudWatch agent config
+  template:
+    src: config.json.j2
+    dest: /opt/aws/amazon-cloudwatch-agent/etc/config.json
+    mode: "0644"
+
+- name: Start CloudWatch agent with config
+  command: >
+    /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl
+    -a fetch-config -m ec2 -s
+    -c file:/opt/aws/amazon-cloudwatch-agent/etc/config.json
