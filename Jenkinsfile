@@ -8,7 +8,7 @@ pipeline {
 
     environment {
         AWS_REGION       = 'ap-south-1'                 // match your terraform.tfvars region
-        ECR_REPO         = 'REPLACE_WITH_ECR_REPO_URL'   // from `terraform output ecr_repository_url`
+        ECR_REPO         = '077609893868.dkr.ecr.ap-southeast-2.amazonaws.com/pwrecovery-app'
         IMAGE_TAG        = "${env.BUILD_NUMBER}"
         CONTAINER_NAME   = 'password-recovery-app'
     }
