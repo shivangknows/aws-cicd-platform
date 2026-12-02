@@ -4,8 +4,8 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-importimport itertools
- pikepdf
+import itertools
+import pikepdf
 import pyzipper
 
 
