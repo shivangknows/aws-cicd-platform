@@ -61,15 +61,13 @@ pipeline {
         }
 
         stage('Smoke test') {
-            steps {
-                // Give the container a moment to come up, then hit Streamlit's
-                // own health endpoint instead of assuming port 8501 == healthy.
-                sh """
-                    sleep 10
-                    curl -f http://localhost:8501/_stcore/health
-                """
-            }
-        }
+    steps {
+        sh """
+            sleep 10
+            docker exec ${CONTAINER_NAME} python -c "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health')"
+        """
+    }
+}
     }
 
     post {
