@@ -1,73 +1,167 @@
 # Runbook
 
-This is the single most important file in the repo for interviews. Fill in the "Actual fix" lines as you hit each issue for real — a runbook written in advance of actually breaking anything is just a checklist; a runbook with real fixes in it is evidence you built and operated the thing yourself.
+Real incidents hit while building and deploying this project, and how they were actually diagnosed and fixed — not a hypothetical checklist.
+
+---
+
+## Terraform: security group description rejected
+
+**Symptom:** `terraform apply` failed with:
+```
+Error: "ingress.1.description" doesn't comply with restrictions
+("^[0-9A-Za-z_ .:/()#,@\\[\\]+=&;{}!$*-]*$")
+```
+
+**Cause:** An em dash (—) in a security group ingress description. AWS only allows a restricted ASCII character set in these fields — no em dashes, no other typographic punctuation.
+
+**Actual fix:** Replaced the em dash with plain text in `infra/modules/security_group/main.tf`.
+
+---
+
+## Terraform: instance type not free-tier eligible
+
+**Symptom:** `terraform apply` failed creating the EC2 instance:
+```
+InvalidParameterCombination: The specified instance type is not eligible for Free Tier.
+```
+
+**Cause:** `t2.micro` was used, but in `ap-southeast-2` (Sydney) the free-tier-eligible type is `t3.micro`, not `t2.micro`. Free tier instance types vary by region, not just account age.
+
+**Actual fix:** Changed `instance_type` to `t3.micro` in `terraform.tfvars` and re-applied. Terraform only needed to create the one resource that had failed; everything else was already tracked in state.
 
 ---
 
 ## SSH
 
-**Symptom:** `ssh: connect to host <ip> port 22: Connection timed out`
+**Symptom:** `ssh` hangs indefinitely with no error at all (not "connection refused," not "timed out" — just silence).
 
-Checklist:
-1. Is the security group rule for port 22 scoped to your *current* IP? Home/mobile IPs change — re-check with `curl ifconfig.me` and compare to what's in `terraform.tfvars`, then `terraform apply` again if it drifted.
-2. Is the instance actually running? `aws ec2 describe-instances --instance-ids <id> --query 'Reservations[].Instances[].State'`
-3. Right key file, right permissions? `chmod 400 <key>.pem` — SSH silently rejects keys with overly permissive modes.
-4. Right username for the AMI — Amazon Linux uses `ec2-user`, Ubuntu uses `ubuntu`.
+**Cause:** Home/mobile IP changed since the security group was last applied. The security group silently drops the connection rather than returning a clear rejection, so SSH just hangs.
 
-**Actual fix (fill in):** _…_
-
----
-
-## Jenkins can't push to ECR
-
-**Symptom:** `no basic auth credentials` or `denied: User is not authorized to perform ecr:...`
-
-Checklist:
-1. Is the EC2 instance profile actually attached? `aws ec2 describe-instances --instance-ids <id> --query 'Reservations[].Instances[].IamInstanceProfile'`
-2. Does the role have `AmazonEC2ContainerRegistryPowerUser` attached? (It should — the `ec2` Terraform module attaches it.)
-3. Is the Jenkins container able to reach the EC2 instance metadata service? If Jenkins runs with a custom Docker network, IMDS access can get blocked — the default bridge network usually works, but check `docker network inspect`.
-4. Did the ECR login actually run before `docker push`? Pipeline stage order matters — see `Jenkinsfile`'s `Push to ECR` stage.
-
-**Actual fix (fill in):** _…_
+**Actual fix:**
+```bash
+curl ifconfig.me
+```
+Compared it against `my_ip` in `terraform.tfvars`, updated it, and ran `terraform apply` again — only the security group rule changed, nothing else was touched or recreated.
 
 ---
 
-## Container fails CloudWatch / Jenkins health check
+## Jenkins container missing Docker CLI
 
-**Symptom:** Deploy stage's smoke test fails on `curl .../_stcore/health`
+**Symptom:** Pipeline failed at the Docker build stage:
 
-Checklist:
-1. Is Streamlit actually listening on `0.0.0.0`, not `127.0.0.1`? (The Dockerfile sets `--server.address=0.0.0.0` — if you edited it, check this first.)
-2. Give it more than 10 seconds — Streamlit's first boot (installing/importing dependencies) can be slower on a `t2.micro`'s limited CPU credits than on your laptop.
-3. `docker logs <container>` for the actual Python traceback — a missing file (e.g. `wordlist.txt` not copied into the image) will crash the app silently from the outside.
+docker: not found
 
-**Actual fix (fill in):** _…_
+even though `/var/run/docker.sock` was mounted into the Jenkins container.
 
----
+**Cause:** Mounting the Docker socket lets the Jenkins container *talk to* the host's Docker daemon, but the `docker` CLI binary itself isn't part of the `jenkins/jenkins:lts` image. The socket and the CLI are two separate things.
 
-## Networking / "it works on my machine but not on EC2"
-
-**Symptom:** App loads locally via `docker run` but times out at `http://<ec2-ip>:8501`
-
-Checklist:
-1. Security group allows 8501 inbound? (It should by default in this repo — check it wasn't narrowed.)
-2. Is the container actually bound to the host's 8501? `docker ps` — check the `PORTS` column.
-3. Is anything else already listening on 8501 on the host? `sudo ss -tulpn | grep 8501`
-
-**Actual fix (fill in):** _…_
+**Actual fix:** Installed a static `docker` CLI binary inside the running Jenkins container, and added the `jenkins` user to a group matching the socket's host GID so it had permission to use it:
+```bash
+docker exec -u root jenkins bash -c '
+GID=$(stat -c "%g" /var/run/docker.sock)
+curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-25.0.3.tgz -o /tmp/docker.tgz
+tar -xzf /tmp/docker.tgz -C /usr/local/bin --strip-components=1 docker/docker
+groupadd -g $GID dockerhost 2>/dev/null || true
+usermod -aG dockerhost jenkins
+'
+docker restart jenkins
+```
 
 ---
 
-## CloudWatch alarm never fires / stays in INSUFFICIENT_DATA
+## Jenkins container exits after installing plugins
 
-**Symptom:** Memory/disk alarms stuck in grey "insufficient data" state
+**Symptom:** After installing plugins and letting Jenkins "safe restart," the container disappeared entirely from `docker ps` (not even showing as stopped on first glance — needed `docker ps -a` to see it as `Exited`).
 
-Checklist:
-1. Is the CloudWatch agent actually running? `sudo /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a status`
-2. Does the agent config's metric names match the alarm's `metric_name` exactly (`mem_used_percent`, `disk_used_percent`) — these are case-sensitive and a common copy-paste mistake.
-3. Disk alarm dimensions (`device`, `fstype`, `path`) must match what the agent actually reports for your instance — run `df -hT /` on the host and compare; a `t2.micro` with a different AMI/storage layout than expected is a common mismatch.
+**Cause:** Jenkins' own restart mechanism works by exiting the container process entirely and relying on Docker to start it back up. The container was originally run without a restart policy, so nothing brought it back after it exited cleanly.
 
-**Actual fix (fill in):** _…_
+**Actual fix:**
+```bash
+docker start jenkins
+docker update --restart unless-stopped jenkins
+```
+
+---
+
+## Docker build hangs indefinitely at `apt-get install`
+
+**Symptom:** The build sat at the exact same `apt-get install zip` output (debconf frontend fallback messages) for 20+ minutes with zero progress — eventually caused the whole EC2 instance to become unresponsive (SSH started failing with "Connection reset by peer").
+
+**Cause:** `apt-get` attempted to fall back through several interactive-prompt frontends before reaching non-interactive mode, and this fallback chain can hang indefinitely when there's no TTY attached — which is always the case in an automated Jenkins build.
+
+**Actual fix:** Added `ENV DEBIAN_FRONTEND=noninteractive` to the Dockerfile before the `apt-get` step, so apt never attempts interactive prompting in the first place.
+
+---
+
+## Instance unresponsive under memory pressure (no swap)
+
+**Symptom:** SSH failed with `kex_exchange_identification: read: Connection reset by peer` — not a timeout, a reset — while the hung `apt-get` build was consuming resources.
+
+**Cause:** A `t3.micro` has only 1GB RAM and ships with zero swap space by default. Under memory pressure, there's no fallback, and in this case it left even sshd unable to complete its handshake.
+
+**Actual fix:** Rebooted the instance from the AWS Console (Instance state → Reboot — keeps the public IP and EBS volume, unlike stop/start), then added 1GB of swap:
+```bash
+sudo dd if=/dev/zero of=/swapfile bs=1M count=1024
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+```
+
+---
+
+## Jenkins can't push to ECR: wrong region + missing AWS CLI
+
+**Symptom:**
+
+aws: not found
+Error: Cannot perform an interactive login from a non TTY device
+
+
+**Cause:** Two separate issues stacked together: (1) the Jenkinsfile had a placeholder AWS region (`ap-south-1`, Mumbai) that didn't match where the ECR repo actually was (`ap-southeast-2`, Sydney); (2) the AWS CLI wasn't installed in the Jenkins container, same root cause pattern as the missing Docker CLI.
+
+**Actual fix:** Corrected `AWS_REGION` in the `Jenkinsfile`, and installed AWS CLI v2 inside the Jenkins container:
+```bash
+docker exec -u root jenkins bash -c '
+apt-get update && apt-get install -y --no-install-recommends unzip curl
+curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+cd /tmp && unzip -q awscliv2.zip
+./aws/install
+'
+```
+
+---
+
+## Smoke test fails even though the app is actually running
+
+**Symptom:** Deploy stage succeeds, container starts, but the smoke test fails:
+
+curl: (7) Failed to connect to localhost port 8501 after 0 ms
+
+
+**Cause:** Jenkins itself runs inside its own Docker container. `curl http://localhost:8501` from inside that container refers to Jenkins' own network namespace, not the host's — even though the app container's port mapping is correct on the actual EC2 host. This is a classic "Docker-outside-of-Docker" gotcha: Jenkins talks to the host's Docker daemon via the mounted socket, but it doesn't share the host's network namespace.
+
+**Actual fix:** Ran the health check from inside the app container itself instead, where "localhost" correctly refers to the app:
+```groovy
+sh """
+    sleep 10
+    docker exec ${CONTAINER_NAME} python -c "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health')"
+"""
+```
+
+---
+
+## App crashes with SyntaxError despite a successful deploy
+
+**Symptom:** Container deployed and the port was reachable, but opening the app in a browser showed:
+
+SyntaxError: unterminated triple-quoted string literal (detected at line 126)
+
+
+**Cause:** Two separate source files (`streamlit_app.py` and `password_recovery.py`) had corrupted content — a missing opening `"""` for a module docstring in one, and a mangled `importimport itertools` / ` pikepdf` line in the other. Both looked like artifacts from an earlier copy/paste step when the files were first created, not anything to do with the infrastructure.
+
+**Actual fix:** Compared the file actually committed to GitHub (`git show HEAD:<file>`) against what the editor showed, found the corruption was real (not just an unsaved edit), and corrected both files directly, verifying with `git diff` before each commit that the fix had actually been saved to disk.
+
+**Lesson:** This incident also proved the full pipeline was working correctly end-to-end — Jenkins successfully built, pushed, and deployed a broken app exactly as instructed. The error only ever came from the application code itself, not from any part of the infrastructure.
 
 ---
 
@@ -77,7 +171,8 @@ Checklist:
 
 This happens if a previous `terraform apply`/`plan` was killed (Ctrl+C, laptop sleep) before it released the DynamoDB lock.
 
-1. Confirm no other `terraform` process is actually running.
-2. `terraform force-unlock <lock-id>` (the error message prints the lock ID).
-
-**Actual fix (fill in):** _…_
+**Fix:** Confirm no other `terraform` process is actually running, then:
+```bash
+terraform force-unlock <lock-id>
+```
+(the error message prints the lock ID)
