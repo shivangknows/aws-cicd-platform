@@ -1,3 +1,4 @@
+"""
 A Streamlit web front-end for the same dictionary/brute-force recovery
 engine used by password_recovery.py (CLI version). Deploy this on
 Streamlit Community Cloud to get a shareable live link.
@@ -5,7 +6,7 @@ Streamlit Community Cloud to get a shareable live link.
 ETHICAL NOTE: Upload ONLY files you created yourself, with passwords you
 chose yourself. This app must not be used against files you do not own
 or are not explicitly authorised to test.
-""
+"""
 
 import os
 import string
@@ -122,4 +123,5 @@ if run and uploaded_file is not None:
         if os.path.exists(target_path):
             os.unlink(target_path)
 
- 
+st.divider()
+st.caption("Built for Cyber Security Lab (7CS4-22) Mini Project — SKIT, Jaipur, 2026-27")
