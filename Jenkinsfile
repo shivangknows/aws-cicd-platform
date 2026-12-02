@@ -7,7 +7,7 @@ pipeline {
     agent any
 
     environment {
-        AWS_REGION       = 'ap-south-1'                 // match your terraform.tfvars region
+        AWS_REGION       = 'ap-southeast-2'                 // match your terraform.tfvars region
         ECR_REPO         = '077609893868.dkr.ecr.ap-southeast-2.amazonaws.com/pwrecovery-app'
         IMAGE_TAG        = "${env.BUILD_NUMBER}"
         CONTAINER_NAME   = 'password-recovery-app'
