@@ -6,6 +6,8 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
+ENV DEBIAN_FRONTEND=noninteractive
+
 # System dependency: the tool's test-file generator shells out to `zip`.
 # Not needed to just run the Streamlit UI, but cheap to include.
 RUN apt-get update && apt-get install -y --no-install-recommends zip \
