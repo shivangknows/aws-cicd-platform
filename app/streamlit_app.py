@@ -122,5 +122,4 @@ if run and uploaded_file is not None:
         if os.path.exists(target_path):
             os.unlink(target_path)
 
-st.divider()
-st.caption("Built for Cyber Security Lab (7CS4-22) Mini Project — SKIT, Jaipur, 2026-27")
+ 
